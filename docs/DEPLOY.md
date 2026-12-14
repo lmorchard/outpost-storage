@@ -50,12 +50,40 @@ OUTPOST_STORAGE_HMAC_KEY=<the hex key from step 0>
 EOF
 chmod 600 .env
 
+# The image runs as distroless's nonroot user (uid 65532), but a freshly created
+# directory belongs to you (uid 1000). SQLite then fails to create the database
+# with a misleading error -- see below.
+sudo chown -R 65532:65532 data/
+
 docker compose up -d
 docker compose logs --tail=20
 ```
 
 Expect: `outpost-storage <version> listening on :8080 (schema v1, 1 migration(s) applied)`.
 Migrations run on every boot and are idempotent.
+
+### The ownership trap, because it reports the wrong thing
+
+Skip the `chown` and the container crash-loops with:
+
+```
+opening database: connecting to database: unable to open database file: out of memory (14)
+```
+
+**"out of memory" is a lie.** `(14)` is `SQLITE_CANTOPEN`. SQLite cannot create
+`outpost.db` because the bind mount is owned by uid 1000 and the process runs as
+uid 65532. Nothing is out of memory, and the container's 128 MB limit is not the
+problem — chasing memory will waste the afternoon.
+
+Two ways to fix it, and the choice matters:
+
+| Fix | Effect |
+|---|---|
+| `chown 65532:65532 data/` | Keeps the image nonroot. **Preferred.** |
+| `user: "1000:1000"` in compose | Works, but gives the process your uid. **Avoid** — it discards the nonroot guarantee for a permissions convenience. |
+
+The sibling stacks in `~/docker` do not override `user`, which is why this one
+doesn't either.
 
 ### Ansible
 
