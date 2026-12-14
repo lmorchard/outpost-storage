@@ -122,6 +122,49 @@ func (s *Store) CreateNamespace(ctx context.Context, in NewNamespace) (*Namespac
 	return s.Namespace(ctx, in.Name)
 }
 
+// DeleteNamespace removes a namespace and, by ON DELETE CASCADE, its members,
+// invites, tokens, and records.
+//
+// Explicitly destructive. It exists so a namespace can be redefined during
+// iteration and so a mistaken declaration can be undone; it is not a routine
+// operation. Callers are expected to require confirmation.
+func (s *Store) DeleteNamespace(ctx context.Context, name string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM namespaces WHERE name = ?`, name)
+	if err != nil {
+		return fmt.Errorf("store: deleting namespace: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: deleting namespace: %w", err)
+	}
+	if n == 0 {
+		return ErrNamespaceNotFound
+	}
+	return nil
+}
+
+// SetNamespaceSiteURL sets the site URL on an existing namespace.
+//
+// Separate from creation because an operator will often declare a namespace
+// before deciding where its overlay lives, and because the column arrived in
+// migration 0002 after namespaces already existed.
+func (s *Store) SetNamespaceSiteURL(ctx context.Context, name, siteURL string) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE namespaces SET site_url = NULLIF(?, '') WHERE name = ?`,
+		strings.TrimSpace(siteURL), name)
+	if err != nil {
+		return fmt.Errorf("store: setting site_url: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: setting site_url: %w", err)
+	}
+	if n == 0 {
+		return ErrNamespaceNotFound
+	}
+	return nil
+}
+
 // Namespace fetches one namespace by name.
 func (s *Store) Namespace(ctx context.Context, name string) (*Namespace, error) {
 	row := s.db.QueryRowContext(ctx,

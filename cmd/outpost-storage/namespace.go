@@ -19,7 +19,7 @@ import (
 // cmdNamespace dispatches the namespace subcommands.
 func cmdNamespace(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: outpost-storage namespace <add|list|show> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: outpost-storage namespace <add|list|show|set-site|delete> [flags]")
 		return exitUsage
 	}
 	switch args[0] {
@@ -29,6 +29,10 @@ func cmdNamespace(args []string) int {
 		return cmdNamespaceList(args[1:])
 	case "show":
 		return cmdNamespaceShow(args[1:])
+	case "set-site":
+		return cmdNamespaceSetSite(args[1:])
+	case "delete":
+		return cmdNamespaceDelete(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown namespace subcommand %q\n", args[0])
 		return exitUsage
@@ -475,4 +479,81 @@ func sortStrings(in []string) []string {
 	out := append([]string(nil), in...)
 	sort.Strings(out)
 	return out
+}
+
+func cmdNamespaceSetSite(args []string) int {
+	fs := flag.NewFlagSet("namespace set-site", flag.ContinueOnError)
+	common := &commonFlags{}
+	common.bind(fs)
+
+	if len(args) < 2 || strings.HasPrefix(args[0], "-") {
+		fmt.Fprintln(os.Stderr, "usage: outpost-storage namespace set-site <name> <url>")
+		return exitUsage
+	}
+	name, siteURL := args[0], args[1]
+
+	st, ctx, code, cleanup := withStore(common, fs, args[2:], "namespace set-site")
+	defer cleanup()
+	if code != exitOK {
+		return code
+	}
+
+	if err := st.SetNamespaceSiteURL(ctx, name, siteURL); err != nil {
+		if errors.Is(err, store.ErrNamespaceNotFound) {
+			fmt.Fprintf(os.Stderr, "no such namespace: %s\n", name)
+			return exitRuntime
+		}
+		fmt.Fprintf(os.Stderr, "setting site_url: %v\n", err)
+		return exitRuntime
+	}
+	fmt.Printf("namespace %q now redirects sign-ins to %s\n", name, siteURL)
+	return exitOK
+}
+
+func cmdNamespaceDelete(args []string) int {
+	fs := flag.NewFlagSet("namespace delete", flag.ContinueOnError)
+	common := &commonFlags{}
+	common.bind(fs)
+	yes := fs.Bool("yes", false, "confirm deletion; without it nothing is removed")
+
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		fmt.Fprintln(os.Stderr, "usage: outpost-storage namespace delete <name> --yes")
+		return exitUsage
+	}
+	name := args[0]
+
+	st, ctx, code, cleanup := withStore(common, fs, args[1:], "namespace delete")
+	defer cleanup()
+	if code != exitOK {
+		return code
+	}
+
+	// Show what would go before doing it. A namespace delete takes every record
+	// with it, including claims somebody made, so the blast radius should be
+	// legible before the flag is supplied.
+	ns, err := st.Namespace(ctx, name)
+	if err != nil {
+		if errors.Is(err, store.ErrNamespaceNotFound) {
+			fmt.Fprintf(os.Stderr, "no such namespace: %s\n", name)
+			return exitRuntime
+		}
+		fmt.Fprintf(os.Stderr, "loading namespace: %v\n", err)
+		return exitRuntime
+	}
+	records, _ := st.CountRecords(ctx, name)
+
+	if !*yes {
+		fmt.Fprintf(os.Stderr, "refusing to delete namespace %q without --yes\n", name)
+		fmt.Fprintf(os.Stderr, "  preset:  %s\n", ns.Preset)
+		fmt.Fprintf(os.Stderr, "  records: %d (claims, notes -- all of it)\n", records)
+		fmt.Fprintf(os.Stderr, "\nThis also invalidates every invite and token in the namespace.\n")
+		return exitUsage
+	}
+
+	if err := st.DeleteNamespace(ctx, name); err != nil {
+		fmt.Fprintf(os.Stderr, "deleting namespace: %v\n", err)
+		return exitRuntime
+	}
+	fmt.Printf("deleted namespace %q and %d record(s)\n", name, records)
+	return exitOK
 }
