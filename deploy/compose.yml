@@ -26,10 +26,18 @@ services:
       # fails with a misleading "(14) ... out of memory" that is actually
       # SQLITE_CANTOPEN. See docs/DEPLOY.md.
       - ./data:/data
-    # Bound to loopback only. The public path is Caddy on aerostat02 reaching
-    # this over Tailscale; nothing else should be able to connect directly.
+    # Bound to the Tailscale interface, not loopback and not 0.0.0.0.
+    #
+    # aerostat02 reaches this over the tailnet to terminate TLS, so a loopback
+    # bind is unreachable and yields a 502 that looks like a Caddy fault. Binding
+    # 0.0.0.0 would also expose the service to the whole LAN, which it does not
+    # need: the only legitimate client is the proxy, and Prometheus on this same
+    # host already reaches it over loopback.
+    #
+    # The tailnet address is an identity, not a route: Tailscale holds it for the
+    # life of the node, so it survives reboots and DHCP changes on the LAN.
     ports:
-      - "127.0.0.1:8099:8080"
+      - "100.81.76.28:8099:8080"
     healthcheck:
       # distroless has no shell and no HTTP client, so this is the binary itself.
       # It proves the process can exec; real liveness is Prometheus scraping

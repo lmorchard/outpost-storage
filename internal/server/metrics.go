@@ -9,12 +9,13 @@ package server
 
 import (
 	"fmt"
-	"net"
 	"net/http"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/lmorchard/outpost-storage/internal/identity"
 )
 
 // metrics holds the counters and gauges this service exposes.
@@ -113,12 +114,25 @@ func (m *metrics) render(recordsByNamespace map[string]int) string {
 
 // handleMetrics serves GET /metrics.
 //
-// Reachable only from a private or loopback source. Prometheus scrapes it from
-// `myriad-docker` over Tailscale (100.64.0.0/10), which the check allows, but a
-// request arriving from the public internet through the Caddy site does not —
-// so a misconfigured proxy cannot publish the service's internals.
+// Authenticated by a bearer token, not by source address.
+//
+// Two earlier versions of this gate were wrong, and the second was found by
+// testing it against the deployed proxy:
+//
+//  1. "Any private or CGNAT source is trusted." The Caddy proxy on aerostat02 IS
+//     on the tailnet, so every proxied request carried a Tailscale source and
+//     passed. A public request to /metrics returned 200 with record counts.
+//  2. "Loopback only." Prometheus runs in a container on a bridge network, so it
+//     cannot reach this process's loopback at all; scraping would break.
+//
+// Source-address gating cannot work here: the set of addresses that may scrape
+// and the set that may proxy are the same set. So the endpoint takes a secret.
+//
+// The token is read from OUTPOST_STORAGE_METRICS_TOKEN. When it is unset the
+// endpoint is disabled entirely rather than falling open — an operator who has
+// not configured a token should lose metrics, not lose the guarantee.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
-	if !isPrivateSource(r.RemoteAddr) {
+	if !s.metricsAuthorized(r) {
 		// Same shape as any other unknown route, so probing /metrics from outside
 		// learns nothing about whether it exists.
 		writeJSON(w, http.StatusNotFound, errorBody{Error: "not_found"})
@@ -126,8 +140,8 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Record counts are operator data. Under the blind rule they must not be
-	// exposed anywhere a giver could reach, and this endpoint is private-only for
-	// that reason as much as for hygiene.
+	// exposed anywhere a giver could reach, which is why this endpoint requires a
+	// credential and returns 404 without one.
 	byNamespace := map[string]int{}
 	if s.store != nil {
 		namespaces, err := s.store.Namespaces(r.Context())
@@ -146,24 +160,26 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(s.metrics.render(byNamespace)))
 }
 
-// isPrivateSource reports whether addr comes from loopback or a private range,
-// including the CGNAT block Tailscale uses.
-func isPrivateSource(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		host = addr
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
+// metricsAuthorized reports whether this request may read /metrics.
+//
+// The token may arrive as `Authorization: Bearer <token>` or as `?token=<token>`,
+// because Prometheus's static_configs offers no header field without a separate
+// scrape config stanza — but the query form puts the secret in a URL, where it
+// lands in proxy access logs. The header is preferred and documented first.
+func (s *Server) metricsAuthorized(r *http.Request) bool {
+	expected := s.cfg.MetricsToken
+	if expected == "" {
+		// No token configured: the endpoint is closed. Failing open here would
+		// silently restore the public leak this replaced.
 		return false
 	}
-	if ip.IsLoopback() || ip.IsPrivate() {
-		return true
+
+	presented := bearerToken(r)
+	if presented == "" {
+		presented = r.URL.Query().Get("token")
 	}
-	// Tailscale hands out addresses in 100.64.0.0/10, which Go's IsPrivate does
-	// not cover because it is CGNAT rather than RFC1918.
-	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
-		return true
+	if presented == "" {
+		return false
 	}
-	return false
+	return identity.Equal(presented, expected)
 }

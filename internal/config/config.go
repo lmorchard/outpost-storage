@@ -41,6 +41,9 @@ type Config struct {
 	Rate      string
 	LogLevel  string
 	EnvFile   string
+	// MetricsToken guards GET /metrics. Empty closes the endpoint.
+	MetricsToken string
+
 	verbosity int
 }
 
@@ -101,6 +104,10 @@ func Load(flags Flags) (*Config, error) {
 		Rate:     pick("", "OUTPOST_STORAGE_RATE", DefaultRate),
 		LogLevel: pick(flags.LogLevel, "OUTPOST_STORAGE_LOG_LEVEL", DefaultLogLevel),
 		EnvFile:  envFile,
+		// Deliberately no default. An unset metrics token closes /metrics; it does
+		// not open it. See internal/server/metrics.go for why source-address gating
+		// could not work.
+		MetricsToken: pick("", "OUTPOST_STORAGE_METRICS_TOKEN", ""),
 	}
 
 	origins := pick("", "OUTPOST_STORAGE_ORIGINS", DefaultOrigins)
