@@ -34,13 +34,13 @@ const (
 
 // Config is the resolved runtime configuration.
 type Config struct {
-	Addr      string
-	DBPath    string
-	HMACKey   []byte
-	Origins   []string
-	Rate      string
-	LogLevel  string
-	EnvFile   string
+	Addr     string
+	DBPath   string
+	HMACKey  []byte
+	Origins  []string
+	Rate     string
+	LogLevel string
+	EnvFile  string
 	// MetricsToken guards GET /metrics. Empty closes the endpoint.
 	MetricsToken string
 
