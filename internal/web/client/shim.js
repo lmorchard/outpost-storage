@@ -117,7 +117,19 @@
         forgetToken();
         return null;
       }
-      if (!res.ok) return null;
+      if (!res.ok) {
+        // Surface the status rather than collapsing every failure to null. The
+        // write path has to tell "someone else claimed this" (409) apart from
+        // "the network died", because the two need different words on screen.
+        var err = new Error("http " + res.status);
+        err.status = res.status;
+        // The body carries a machine-readable code ("already_claimed" vs
+        // "stale_write"), which is a more specific answer than the status alone.
+        return res.json().then(
+          function (b) { err.code = b && b.error; throw err; },
+          function () { throw err; }
+        );
+      }
       return res.json();
     });
   }
@@ -290,21 +302,31 @@
     var previous = el.textContent;
     el.disabled = true;
     el.textContent = "\u2026";
+    setNote(el, "");
 
     var path = "/api/n/" + encodeURIComponent(state.namespace) + "/records/" + encodeURIComponent(itemId);
+
+    // Fail the write when the state moved under us.
+    //
+    // Without this, a tab holding a 60-second-old "unclaimed" view sends a
+    // blind PUT. The server refuses it (exclusivity holds), but the client had
+    // already told the user the button was available -- so the click looks like
+    // it worked and then silently becomes "Claimed". Sending the timestamp of
+    // the read we based the decision on lets the server answer "you were
+    // looking at stale state" instead, and lets us say so.
+    var known = state.claims[itemId];
+    var body = { value: {} };
+    if (action === "claim" && known && known.at) {
+      body.if_unmodified_since = new Date(known.at).toISOString();
+    }
+
     var init =
       action === "claim"
-        ? { method: "PUT", body: JSON.stringify({ value: {} }) }
+        ? { method: "PUT", body: JSON.stringify(body) }
         : { method: "DELETE" };
 
     api(path, init)
-      .then(function (res) {
-        if (res === null) {
-          // Includes 409 already_claimed: someone else got there first. Re-read
-          // rather than guessing, so the row shows the truth.
-          delete state.claims[itemId];
-          return refresh([itemId]).then(decorate);
-        }
+      .then(function () {
         state.claims[itemId] = {
           claimed: action === "claim",
           mine: action === "claim",
@@ -312,12 +334,53 @@
         };
         decorate();
       })
-      .catch(function () {
+      .catch(function (err) {
+        var status = err && err.status;
+        // Whatever happened, our cached view is no longer trustworthy.
+        delete state.claims[itemId];
+
+        if (status === 409) {
+          // Two different 409s, and they mean different things to the person
+          // reading them.
+          var code = err && err.code;
+          return refresh([itemId]).then(function () {
+            decorate();
+            var now = state.claims[itemId] || {};
+            if (code === "stale_write") {
+              setNote(el, "This changed while you were looking at it.");
+            } else if (now.mine) {
+              setNote(el, "You already had this on another device.");
+            } else {
+              setNote(el, "Someone else claimed this first.");
+            }
+          });
+        }
+
         // A failed write must not look like a successful one.
         el.disabled = false;
         el.textContent = previous;
         el.className = "os-btn os-error";
+        setNote(el, status ? "That did not go through." : "Could not reach the server.");
       });
+  }
+
+  // setNote writes a short explanation next to a control. Used for conflicts,
+  // which are otherwise invisible: the row simply changes under the user's
+  // cursor and looks like a glitch rather than an answer.
+  function setNote(el, text) {
+    var control = el && el.parentNode;
+    if (!control) return;
+    var note = control.querySelector ? control.querySelector(".os-note") : null;
+    if (!text) {
+      if (note) note.parentNode.removeChild(note);
+      return;
+    }
+    if (!note) {
+      note = document.createElement("span");
+      note.className = "os-note";
+      control.appendChild(note);
+    }
+    note.textContent = text;
   }
 
   // --- claim cache ----------------------------------------------------------
@@ -466,6 +529,10 @@
       ".os-claim.os-mine .os-btn{opacity:.95}",
       ".os-claim.os-taken .os-btn{font-style:italic}",
       ".os-btn.os-error{border-color:#dc2626;color:#dc2626}",
+      // Conflict explanation. Small, muted, and adjacent to the control it
+      // describes -- a toast would be missed and a dialog would be rude.
+      ".os-note{font-family:var(--font-mono,monospace);font-size:11px;",
+      "color:var(--hue-amber,#ffb86c);margin-left:.35em;white-space:nowrap}",
       // Signed-in indicator. Deliberately quiet: it is orientation, not
       // chrome. Matches the site's mono nav type rather than shouting.
       ".os-who{display:inline-flex;align-items:center;gap:.4em;",
@@ -515,10 +582,28 @@
             subtree: true,
           });
         }
+
+
       })
       .catch(function () {
         /* stay silent; the page is fine without us */
       });
+
+    // Revalidate when the tab becomes visible again, and register this
+    // unconditionally rather than inside the auth callback: the cached view can
+    // go stale for any viewer, and a listener that only exists on the success
+    // path is a bug waiting to happen.
+    //
+    // This is the reported bug's actual shape -- claim something in one tab,
+    // switch to a tab that has been sitting open, and its 60-second cache still
+    // says "unclaimed". Coming back to a tab is precisely the moment a view has
+    // most likely gone stale.
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState !== "visible") return;
+      if (!state.namespace) return; // never authenticated; nothing cached
+      state.claims = Object.create(null);
+      decorate();
+    });
   }
 
   if (document.readyState === "loading") {
