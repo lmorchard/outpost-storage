@@ -397,6 +397,61 @@
     }, DEBOUNCE_MS);
   }
 
+  // --- signed-in indicator --------------------------------------------------
+  // Shows who is signed in, in the site header.
+  //
+  // Rendered for EVERY authenticated viewer, including one who is blind to the
+  // namespace. Knowing you are signed in is not a disclosure -- it says nothing
+  // about records -- and its absence is genuinely confusing: the operator spent
+  // a debugging session unable to tell "not signed in" from "signed in but
+  // seeing nothing", which are opposite problems with opposite fixes.
+  function renderWho(me) {
+    if (document.getElementById("os-who")) return;
+
+    var nav = document.querySelector("nav.site-nav") || document.querySelector("header.site-header");
+    if (!nav) return;
+
+    var wrap = document.createElement("span");
+    wrap.id = "os-who";
+    wrap.className = "os-who";
+
+    var dot = document.createElement("span");
+    dot.className = "os-dot";
+    dot.setAttribute("aria-hidden", "true");
+
+    var label = document.createElement("span");
+    label.appendChild(document.createTextNode("Claiming as "));
+    var name = document.createElement("strong");
+    name.textContent = (me.member && me.member.display_name) || "you";
+    label.appendChild(name);
+
+    // A blind viewer is signed in but sees no records. Saying so prevents the
+    // "nothing happened" reading, without hinting at what exists.
+    if (me.can_read === false) {
+      var note = document.createElement("span");
+      note.textContent = " \u00b7 no claim view";
+      note.title = "This account is not shown claim status on this list.";
+      label.appendChild(note);
+    }
+
+    var out = document.createElement("button");
+    out.type = "button";
+    out.className = "os-out";
+    out.textContent = "Sign out";
+    out.title = "Forget this device's sign-in";
+    out.addEventListener("click", function () {
+      forgetToken();
+      // Reload rather than unwinding the page by hand: the cleanest way to put
+      // the site back into its anonymous state is to let it render fresh.
+      window.location.reload();
+    });
+
+    wrap.appendChild(dot);
+    wrap.appendChild(label);
+    wrap.appendChild(out);
+    nav.appendChild(wrap);
+  }
+
   // --- styles ---------------------------------------------------------------
   function installStyles() {
     if (document.getElementById("os-claim-style")) return;
@@ -411,6 +466,18 @@
       ".os-claim.os-mine .os-btn{opacity:.95}",
       ".os-claim.os-taken .os-btn{font-style:italic}",
       ".os-btn.os-error{border-color:#dc2626;color:#dc2626}",
+      // Signed-in indicator. Deliberately quiet: it is orientation, not
+      // chrome. Matches the site's mono nav type rather than shouting.
+      ".os-who{display:inline-flex;align-items:center;gap:.4em;",
+      "font-family:var(--font-mono,monospace);font-size:12.5px;",
+      "color:var(--theme-text-muted);opacity:.9}",
+      ".os-who strong{font-weight:600;color:var(--theme-text)}",
+      ".os-who .os-dot{width:6px;height:6px;border-radius:50%;",
+      "background:var(--hue-lime,#50fa7b);flex-shrink:0}",
+      ".os-who .os-out{font:inherit;font-size:11px;padding:0 .4em;",
+      "border:1px solid var(--theme-border);border-radius:.25em;",
+      "background:transparent;color:var(--theme-text-muted);cursor:pointer}",
+      ".os-who .os-out:hover{color:var(--theme-text);border-color:var(--theme-text-muted)}",
     ].join("");
     document.head.appendChild(style);
   }
@@ -426,13 +493,18 @@
     api("/api/me")
       .then(function (me) {
         if (!me || !me.namespace) return;
-        if (me.can_read === false) {
-          // This viewer is blind to the namespace. Show nothing rather than an
-          // empty list, which would imply the namespace has no contents.
-          return;
-        }
         state.namespace = me.namespace;
         installStyles();
+        // Before the blindness check: identity is shown to every signed-in
+        // viewer, because "I am signed in" is not a disclosure and its absence
+        // is the most confusing possible state.
+        renderWho(me);
+        if (me.can_read === false) {
+          // This viewer is blind to the namespace. Show no claim controls and
+          // issue no query, rather than an empty list which would imply the
+          // namespace has no contents.
+          return;
+        }
         decorate();
         var root = document.getElementById("wishlist-app");
         if (root && window.MutationObserver) {
