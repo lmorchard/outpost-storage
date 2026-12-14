@@ -20,6 +20,8 @@
   "use strict";
 
   var TOKEN_KEY = "outpost_storage_token";
+  // The fragment key the invite exchange uses to hand a token across origins.
+  var FRAGMENT_KEY = "outpost_storage_token";
   var DEFAULT_ORIGIN = "https://outpost-storage.lmorchard.com";
   var CACHE_TTL_MS = 60000;
   var DEBOUNCE_MS = 150;
@@ -48,6 +50,50 @@
     } catch (e) {
       return null;
     }
+  }
+
+  function writeToken(value) {
+    try {
+      window.localStorage.setItem(TOKEN_KEY, value);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // adoptFragmentToken picks up a token handed over by the invite exchange.
+  //
+  // The exchange runs on outpost-storage.lmorchard.com, but localStorage is
+  // per-origin, so it cannot write this site's storage. It redirects here with
+  // the token in the URL *fragment*, which browsers never send to any server —
+  // not in the request, not in a Referer, not in an access log.
+  //
+  // The fragment is consumed once and stripped immediately, so the token does
+  // not linger in the address bar, in history, or in anything the user might
+  // copy or screenshot.
+  function adoptFragmentToken() {
+    var hash = window.location.hash || "";
+    if (hash.indexOf("#" + FRAGMENT_KEY + "=") !== 0) return null;
+
+    var raw = hash.slice(("#" + FRAGMENT_KEY + "=").length);
+    var token;
+    try {
+      token = decodeURIComponent(raw);
+    } catch (e) {
+      return null;
+    }
+    if (!token) return null;
+
+    writeToken(token);
+
+    // Strip it from the URL. replaceState keeps the page from re-running with
+    // the token still present on a reload or a back-navigation.
+    try {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    } catch (e) {
+      /* older browsers; the token is already stored */
+    }
+    return token;
   }
 
   function forgetToken() {
@@ -371,7 +417,9 @@
 
   // --- boot -----------------------------------------------------------------
   function boot() {
-    state.token = readToken();
+    // Adopt a token handed over by the invite exchange first, so the very first
+    // page load after signing in is already authenticated.
+    state.token = adoptFragmentToken() || readToken();
     // The whole point of the no-token path: no request, no observer, no work.
     if (!state.token) return;
 

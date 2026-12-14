@@ -25,8 +25,9 @@ func TestMigrateAppliesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Migrate: %v", err)
 	}
-	if n != 1 {
-		t.Fatalf("first Migrate applied %d migrations, want 1", n)
+	// Count matches the number of files in internal/store/migrations.
+	if n != 2 {
+		t.Fatalf("first Migrate applied %d migrations, want 2", n)
 	}
 
 	// Migrate must be idempotent: it runs on every boot.
@@ -42,8 +43,8 @@ func TestMigrateAppliesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchemaVersion: %v", err)
 	}
-	if v != 1 {
-		t.Fatalf("SchemaVersion = %d, want 1", v)
+	if v != 2 {
+		t.Fatalf("SchemaVersion = %d, want 2", v)
 	}
 }
 

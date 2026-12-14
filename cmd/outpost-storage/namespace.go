@@ -67,6 +67,7 @@ func cmdNamespaceAdd(args []string) int {
 	schemaPath := fs.String("schema", "", "path to a JSON Schema file (required)")
 	preset := fs.String("preset", "", "visibility preset (required)")
 	exclusive := fs.Bool("exclusive", false, "at most one record per item across members")
+	siteURL := fs.String("site-url", "", "page this namespace's tokens are for, e.g. https://wishlist.lmorchard.com/ (required for the browser overlay)")
 	var blindFlags stringSlice
 	fs.Var(&blindFlags, "blind", "member display name to blind (repeatable)")
 
@@ -105,6 +106,7 @@ func cmdNamespaceAdd(args []string) int {
 		SchemaJSON: string(document),
 		BlindTo:    blindFlags,
 		Exclusive:  *exclusive,
+		SiteURL:    *siteURL,
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNamespaceExists) {
@@ -199,6 +201,13 @@ func cmdNamespaceShow(args []string) int {
 	fmt.Printf("preset:     %s\n", ns.Preset)
 	fmt.Printf("exclusive:  %v\n", ns.Exclusive)
 	fmt.Printf("blind_to:   %s\n", strings.Join(ns.BlindTo, ", "))
+	// Shown explicitly, including when unset: without a site the browser overlay
+	// cannot work, and that is invisible from the namespace list otherwise.
+	site := ns.SiteURL
+	if site == "" {
+		site = "(unset -- browser overlay will not work)"
+	}
+	fmt.Printf("site_url:   %s\n", site)
 	fmt.Printf("created_at: %s\n", ns.CreatedAt.Format("2006-01-02 15:04:05 MST"))
 	fmt.Printf("schema:\n  %s\n", indentLines(ns.SchemaJSON, "  "))
 	return exitOK

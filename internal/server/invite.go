@@ -69,8 +69,22 @@ const landingPage = `<!DOCTYPE html>
       if (!r.ok) { throw new Error('failed'); }
       return r.json();
     }).then(function (data) {
-      try { localStorage.setItem('outpost_storage_token', data.token); } catch (err) {}
-      location.replace(data.redirect || '/');
+      // The token belongs in the *site's* localStorage, not this service's:
+      // localStorage is per-origin, and this is outpost-storage.lmorchard.com
+      // while the shim runs on e.g. wishlist.lmorchard.com. Storing it here
+      // would leave the overlay unable to see it.
+      //
+      // The token travels in the URL *fragment*, which the browser never sends
+      // to any server: not in the request, not in a Referer, not in an access
+      // log. The shim reads it, stores it, and strips it from the address bar.
+      if (data.site_redirect) {
+        location.replace(data.site_redirect + '#outpost_storage_token=' + encodeURIComponent(data.token));
+        return;
+      }
+      // No site configured: there is nowhere safe to hand the token off, so say
+      // so rather than redirecting to a 404 or leaving it in this origin.
+      form.style.display = 'none';
+      msg.textContent = 'Signed in, but this link has no site configured. Ask for a fresh link.';
     }).catch(function () {
       btn.disabled = false;
       msg.className = 'msg err';
@@ -153,7 +167,10 @@ type exchangeResponse struct {
 	Member    struct {
 		DisplayName string `json:"display_name"`
 	} `json:"member"`
-	Redirect string `json:"redirect"`
+	// SiteRedirect is the page the giver came for, where the shim will pick the
+	// token out of the fragment. Empty when the namespace declares no site, in
+	// which case the landing page shows a message instead of redirecting.
+	SiteRedirect string `json:"site_redirect,omitempty"`
 }
 
 // handleInviteExchange serves POST /i/{secret}/exchange.
@@ -202,10 +219,16 @@ func (s *Server) handleInviteExchange(w http.ResponseWriter, r *http.Request) {
 	out.Token = res.Token
 	out.Namespace = res.Namespace.Name
 	out.Member.DisplayName = res.Member.DisplayName
-	// Where to send them: back where they came from, with the secret stripped.
-	out.Redirect = r.URL.Query().Get("next")
-	if out.Redirect == "" {
-		out.Redirect = "/"
+	// Where to send them. Previously this defaulted to "/", which on a service
+	// host is a 404 -- the reported bug. Now it comes from the namespace, and is
+	// empty when the operator never configured one.
+	out.SiteRedirect = res.Namespace.SiteURL
+	if next := r.URL.Query().Get("next"); next != "" {
+		// An explicit ?next= overrides, but only when it is a relative path:
+		// accepting an absolute URL here would make this an open redirect.
+		if strings.HasPrefix(next, "/") && !strings.HasPrefix(next, "//") {
+			out.SiteRedirect = next
+		}
 	}
 
 	writeJSON(w, http.StatusOK, out)
@@ -298,6 +321,7 @@ func (s *Server) requireMember(w http.ResponseWriter, r *http.Request) (member *
 			SchemaJSON: n.SchemaJSON,
 			BlindTo:    n.BlindTo,
 			Exclusive:  n.Exclusive,
+			SiteURL:    n.SiteURL,
 		}, true
 }
 
@@ -314,6 +338,9 @@ type namespaceInfo struct {
 	SchemaJSON string
 	BlindTo    []string
 	Exclusive  bool
+	// SiteURL is the page this namespace's tokens are for, used as the
+	// post-exchange destination.
+	SiteURL string
 }
 
 // BlindedTo reports whether this viewer must not see the namespace's records.

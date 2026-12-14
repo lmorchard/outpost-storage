@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -50,7 +51,12 @@ type Namespace struct {
 	SchemaJSON string
 	BlindTo    []string
 	Exclusive  bool
-	CreatedAt  time.Time
+	// SiteURL is the page this namespace's tokens are for: the post-exchange
+	// destination and the only origin permitted to receive a token. Empty means
+	// unknown, in which case the exchange shows a success page instead of
+	// redirecting, and the browser overlay cannot work.
+	SiteURL   string
+	CreatedAt time.Time
 }
 
 // BlindedTo reports whether the given member blind appears in the namespace's
@@ -72,9 +78,13 @@ type NewNamespace struct {
 	SchemaJSON string
 	BlindTo    []string
 	Exclusive  bool
+	// SiteURL is the page this namespace's tokens are for. Required for the
+	// browser overlay: without it the exchange cannot redirect anywhere useful
+	// and the token lands in the wrong origin's storage.
+	SiteURL string
 }
 
-const namespaceColumns = `name, preset, schema_json, blind_to, exclusive, created_at`
+const namespaceColumns = `name, preset, schema_json, blind_to, exclusive, site_url, created_at`
 
 // CreateNamespace inserts a namespace, returning ErrNamespaceExists on a
 // duplicate name.
@@ -97,8 +107,9 @@ func (s *Store) CreateNamespace(ctx context.Context, in NewNamespace) (*Namespac
 	}
 
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO namespaces (`+namespaceColumns+`) VALUES (?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO namespaces (`+namespaceColumns+`) VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?)`,
 		in.Name, in.Preset, in.SchemaJSON, string(blindJSON), exclusive,
+		strings.TrimSpace(in.SiteURL),
 		time.Now().UTC().Format(time.RFC3339),
 	)
 	if err != nil {
@@ -148,9 +159,10 @@ func scanNamespace(r rowScanner) (*Namespace, error) {
 		ns        Namespace
 		blindJSON string
 		exclusive int
+		siteURL   sql.NullString
 		createdAt string
 	)
-	if err := r.Scan(&ns.Name, &ns.Preset, &ns.SchemaJSON, &blindJSON, &exclusive, &createdAt); err != nil {
+	if err := r.Scan(&ns.Name, &ns.Preset, &ns.SchemaJSON, &blindJSON, &exclusive, &siteURL, &createdAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNamespaceNotFound
 		}
@@ -165,6 +177,7 @@ func scanNamespace(r rowScanner) (*Namespace, error) {
 		ns.BlindTo = []string{}
 	}
 	ns.Exclusive = exclusive != 0
+	ns.SiteURL = siteURL.String
 	ns.CreatedAt = parseTime(createdAt)
 	return &ns, nil
 }

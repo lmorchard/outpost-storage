@@ -48,7 +48,7 @@ func TestShimCarriesNoOperatorIdentity(t *testing.T) {
 func TestShimReturnsEarlyWithoutToken(t *testing.T) {
 	body := string(Shim())
 
-	tokenRead := strings.Index(body, "state.token = readToken();")
+	tokenRead := strings.Index(body, "state.token = adoptFragmentToken() || readToken();")
 	if tokenRead < 0 {
 		t.Fatal("shim does not read the token at boot")
 	}
