@@ -1,0 +1,48 @@
+# Deployment for outpost-storage.lmorchard.com
+#
+# Runs on myriad-docker beside the rest of the companion stacks. TLS terminates at
+# aerostat02 (Caddy, `type: proxy`), which reaches this container over Tailscale —
+# the same shape as feedspool.lmorchard.com. The origin is public so passkeys stay
+# possible later; the state stays in the basement.
+
+services:
+  outpost-storage:
+    image: ghcr.io/lmorchard/outpost-storage:latest
+    container_name: outpost-storage
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Explicit rather than relying on defaults, so the compose file is the
+      # readable record of where state lives.
+      OUTPOST_STORAGE_ADDR: ":8080"
+      OUTPOST_STORAGE_DB: "/data/outpost.db"
+      OUTPOST_STORAGE_ORIGINS: "https://wishlist.lmorchard.com"
+    volumes:
+      # Local ext4, not NFS: the rest of the fleet learned that lesson with
+      # SQLite over NFS (see the linkding-ssg migration).
+      - ./data:/data
+    # Bound to loopback only. The public path is Caddy on aerostat02 reaching
+    # this over Tailscale; nothing else should be able to connect directly.
+    ports:
+      - "127.0.0.1:8099:8080"
+    healthcheck:
+      # distroless has no shell, so this is the binary itself, not a curl. It
+      # proves the process can exec; liveness beyond that is Prometheus scraping
+      # /healthz from the host, which is the check that actually matters.
+      test: ["CMD", "/outpost-storage", "version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          # Small service, small cap. A runaway would otherwise compete with the
+          # linkding companion stack for the host.
+          memory: 128M

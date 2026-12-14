@@ -1,0 +1,17 @@
+# Build output
+/outpost-storage
+/outpost-storage-*
+/dist/
+
+# Local state
+*.db
+*.db-wal
+*.db-shm
+/data/
+
+# Environment
+.env
+
+# Editor
+.DS_Store
+*.swp
