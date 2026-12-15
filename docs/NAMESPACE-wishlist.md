@@ -37,14 +37,15 @@ real namespace.
 
 ## Declaring the real namespace
 
-At deploy (M7), once, with the operator's own display name in the blind list:
+Declared once, by hand, with the operator's own display name in the blind list:
 
 ```sh
 outpost-storage namespace add wishlist \
   --schema schemas/wishlist-claim.json \
   --preset group-hidden-from-owner \
   --blind "Les Orchard" \
-  --exclusive
+  --exclusive \
+  --site-url https://wishlist.lmorchard.com/
 ```
 
 Three things to notice:
@@ -55,12 +56,32 @@ Three things to notice:
   exactly this reason (M4).
 - **`--exclusive`** means one item, one giver. A second claim fails loudly with
   `409 already_claimed` rather than producing two gifts in two boxes.
+- **`--site-url`** is where the exchange redirects, and the only origin that
+  receives the token. Without it, sign-in lands on a 404 and the overlay cannot
+  work at all.
 - **`group-hidden-from-owner`** is the preset where every authenticated giver can
   read every claim, *except* anyone in the blind list. That is the wishlist's
   entire visibility model.
 
 The schema is validated at `namespace add`, so a broken schema fails there
 rather than accepting every value afterwards.
+
+## Minting and sending invites
+
+The full process — the link-is-the-credential model, the code word's real
+purpose, revoking, and the failure modes with what each one actually means — is
+documented once, in
+[`INVITES.md`](INVITES.md). It is not repeated here, because the mechanism is
+generic and only the namespace name is wishlist-specific.
+
+The short version:
+
+```sh
+outpost-storage invite create wishlist --name "Mom"
+```
+
+Text the URL it prints. The giver taps it, lands on the wishlist signed in as
+Mom, and sees *"Claiming as Mom"* in the header.
 
 ## The claim schema, and what it deliberately omits
 

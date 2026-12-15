@@ -10,11 +10,18 @@ see who claimed what.**
 
 ## Status
 
-Design complete. Spec written. **Nothing built yet.**
+**Deployed.** Running at `https://outpost-storage.lmorchard.com`, serving gift
+claims for `wishlist.lmorchard.com`.
 
 - [`docs/SPEC.md`](docs/SPEC.md) — what it is and why, section by section
 - [`docs/IMPLEMENTATION-v0.md`](docs/IMPLEMENTATION-v0.md) — the v0 contract and
   ordered milestones
+- [`docs/DEPLOY.md`](docs/DEPLOY.md) — host layout, the HMAC key, and the
+  ownership trap that reports itself as "out of memory"
+- [`docs/INVITES.md`](docs/INVITES.md) — **the invitation process**: declaring a
+  namespace, minting links, what the giver sees, and the failure modes
+- [`docs/NAMESPACE-wishlist.md`](docs/NAMESPACE-wishlist.md) — the wishlist's
+  namespace in particular, and why its real one is declared so late
 
 ## Shape
 
