@@ -570,7 +570,112 @@ Neither is built in v1.
 
 ---
 
-## 14. Open questions
+## 14. Deferred: self-serve membership
+
+The v1 posture is that **membership is a decision, not a request.** The operator types
+a name, mints a link, and sends it. That single fact is what makes everything else
+safe: identity is vouched for, the display name is trustworthy, and `blind_to` can
+match on that name.
+
+Self-serve is still wanted — but the goal is not *registration*. It is **admission
+without the operator as the bottleneck.** The distinction is load-bearing:
+
+| | Admission | Registration |
+|---|---|---|
+| Gate | a link the operator issued | nothing |
+| Account | a member row | an account system |
+| Recovery | the operator, or a spare credential | implies email |
+| Spam surface | the link's scope and a cap | the whole internet |
+
+This section describes admission only. Open registration stays a non-goal (§2), and
+everything below exists specifically to keep the two apart.
+
+### 14.1 A join link is an invite with no member
+
+The mechanism already exists. An invite binds `(namespace, member_id, secret)`; a
+**join link** is the same object with `member_id` NULL, minted for a namespace rather
+than a person. First use creates the member, with a self-declared name.
+
+| | member fixed | member self-declared |
+|---|---|---|
+| per-person invite | ✓ (v1) | — |
+| join link | — | ✓ |
+
+Everything that matters is retained:
+
+- **Gated.** The link is required, and it is scoped to one namespace. A join link for
+  one outpost admits nobody to another.
+- **Revocable.** Revoking it stops new joins. Existing tokens are *not* evicted —
+  correct, because "stop new people joining" is a different act from "remove the
+  people already here."
+- **Bounded.** `max_members` on the namespace and the exchange rate limit (§12) are
+  the anti-abuse mechanism. The link is the policy; the caps are the engineering. If
+  a join link leaks, the cap contains it — secrecy is not what protects it.
+
+### 14.2 What it costs
+
+`invites.member_id` is `TEXT NOT NULL`, so permitting NULL is a **table rebuild** in
+SQLite (create, copy, drop, rename), not an `ALTER`. One migration, performed once.
+
+Alongside it:
+
+- `namespaces.max_members INTEGER` — NULL means unbounded, the correct default for
+  the operator-managed case.
+- `members.credential_state` gains `'self-declared'`, so the provenance of a name is
+  recorded and can be rendered as unverified.
+
+No new endpoint is strictly required. `POST /i/{secret}/exchange` already mints
+tokens; member creation is a branch on a path that exists.
+
+### 14.3 The invariant: self-serve and `blind_to` are mutually exclusive
+
+**A namespace with a non-empty `blind_to` may not carry a join link, enforced at
+declaration time.**
+
+`BlindedTo` matches on **display name** (§6.2) — the operator never logs in, so at
+declaration time there is no member row to reference. A self-declared name is an
+unverified assertion. On a namespace with a blind list, anyone could assert any
+identity, which in a group-visible namespace means spoofing other givers and, against
+the blind list, means getting the wrong person blinded.
+
+This is the same shape as the enumeration trade: **declaring a blind list costs you a
+feature.** Blind → no browsing. Blind → no self-serve. One consistent rule rather
+than two ad-hoc ones. The wishlist opts out of both, which is correct for it.
+
+### 14.4 Durability, not admission, is the real constraint
+
+Self-serve implies self-service *recovery*, and this service has no email by design.
+
+**Without a recovery path, losing the link is losing the identity, permanently.** For
+gift claims that is a fair trade. It stops being fair the moment a namespace holds
+*personal data on someone's behalf* — which is exactly the `localStorage` half of this
+service's purpose. Someone accumulating years of state that evaporates when a phone
+dies is a durable commitment, and one that cannot be quietly unshipped later.
+
+§13 already has the right instinct: *"the link is the credential and the passkey is a
+spare key."* A **second invite link** is the cheap version of the same idea. Recovery
+does not require email — it requires a redundant credential the person already holds.
+
+### 14.5 Order, and what not to build
+
+1. **Join link** — nullable `member_id`, `max_members`, rate limit, blind-list
+   exclusion. The smallest change that makes membership self-serve while staying
+   gated, scoped, and revocable.
+2. **A second credential** (second link, or a passkey per §13) — *before* any
+   namespace holds data people would miss, not after.
+3. **IndieAuth**, once there is a public audience. A verified domain as the credential
+   suits this corner of the web and asks nothing of the operator's email. Attractive
+   precisely because the gate becomes *"you own a domain"* rather than *"I know
+   you."*
+4. **Never open registration.** §2's non-goal holds, and nothing above erodes it:
+   every path still begins with something the operator handed out.
+
+Durability before growth. Self-serve on a service with no recovery path converts a
+closed system into a polite way to lose people's data.
+
+---
+
+## 15. Open questions
 
 - **RP ID scope**, if passkeys land: `lmorchard.com` (one credential across all
   outposts, ceremony can run inline on the wishlist) versus
